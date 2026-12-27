@@ -4,8 +4,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -22,6 +20,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
@@ -120,7 +119,8 @@ public final class TrueSight {
         ClientTickEvents.END_CLIENT_TICK.register(client -> tick());
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> forgetChunk(chunk));
         ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> forgetChunk(chunk));
-        LevelRenderEvents.COLLECT_SUBMITS.register(TrueSight::onRender);
+        TrueSightRenderTypes.init();
+        LevelRenderBridge.register();
     }
 
     private static List<Vec3i> buildBall(int r) {
@@ -398,10 +398,10 @@ public final class TrueSight {
     // ===== 渲染 =====
 
     /**
-     * Fabric LevelRenderEvents.COLLECT_SUBMITS 回调:把高亮方块作为自定义几何体交给原版的 submit 管线画。
+     * Fabric LevelRenderEvents.COLLECT_SUBMITS 回调(经 LevelRenderBridge 反射取好参数):把高亮方块作为自定义几何体交给原版的 submit 管线画。
      * 上下文里的 PoseStack 以相机为原点,顶点坐标要减掉相机位置。
      */
-    private static void onRender(LevelRenderContext ctx) {
+    public static void onRender(LevelRenderState state, PoseStack poseStack, SubmitNodeCollector collector) {
         ClientLevel level = MC.level;
         if (!running || level == null || displayedOres.isEmpty()) return;
 
@@ -409,10 +409,9 @@ public final class TrueSight {
         displayedOres.removeIf(pos -> !TARGET_ORES.contains(level.getBlockState(pos).getBlock()));
         if (displayedOres.isEmpty()) return;
 
-        CameraRenderState camera = ctx.levelState().cameraRenderState;
+        CameraRenderState camera = state.cameraRenderState;
         Vec3 cam = camera.pos;
-        SubmitNodeCollector collector = ctx.submitNodeCollector();
-        collector.submitCustomGeometry(ctx.poseStack(), TrueSightRenderTypes.ESP_QUADS, (pose, buf) -> {
+        collector.submitCustomGeometry(poseStack, TrueSightRenderTypes.ESP_QUADS, (pose, buf) -> {
             for (BlockPos pos : displayedOres) {
                 fillBox(pose, buf, ESP_COLOR, (float) (pos.getX() - cam.x), (float) (pos.getY() - cam.y), (float) (pos.getZ() - cam.z));
             }
@@ -422,7 +421,7 @@ public final class TrueSight {
         Vector3f start = new Vector3f(0, 0, -TRACER_START).rotate(camera.orientation);
         Vector3f end = new Vector3f((float) (nearest.getX() + 0.5 - cam.x), (float) (nearest.getY() + 0.5 - cam.y), (float) (nearest.getZ() + 0.5 - cam.z));
         Vector3f dir = end.sub(start, new Vector3f()).normalize();
-        collector.submitCustomGeometry(ctx.poseStack(), TrueSightRenderTypes.ESP_LINES, (pose, buf) -> {
+        collector.submitCustomGeometry(poseStack, TrueSightRenderTypes.ESP_LINES, (pose, buf) -> {
             lineVertex(buf, pose, start, dir);
             lineVertex(buf, pose, end, dir);
         });
